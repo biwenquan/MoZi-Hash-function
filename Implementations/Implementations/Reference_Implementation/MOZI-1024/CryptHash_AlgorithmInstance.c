@@ -175,10 +175,10 @@ int hash_Fsponge(int hash, int rate, const unsigned char *input, ULL input_len_b
         padded_input[full_bytes] = 0x80; // padding with 0x80
     }
     // absorbing phase
-    int blocks = padded_input_len / rate;
+    ULL blocks = padded_input_len / rate;
     unsigned char forward[256];
     memset(forward, 0, sizeof(forward));
-    for (int i = 0; i < blocks; i++) {
+    for (ULL i = 0; i < blocks; i++) {
         for (int j = 0; j < rate; j++) {
             state[j] ^= padded_input[i * rate + j];
         }
