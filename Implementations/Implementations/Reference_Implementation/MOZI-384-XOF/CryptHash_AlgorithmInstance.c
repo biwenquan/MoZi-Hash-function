@@ -12,6 +12,7 @@ other purposes.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #include "CryptHash_AlgorithmInstance.h"
 
 #define ULL unsigned long long
@@ -147,6 +148,9 @@ void permutation(unsigned char *state, int roundNum){
 /// @param[out] output The base address of digest
 /// @return 0 for success, 1 for error
 int hash_sponge(int hash, int rate, const unsigned char *input, ULL input_len_bits, int output_len_bits, unsigned char *output){
+    if (input_len_bits > (UINT64_MAX - 8*rate) || input_len_bits < 0){
+        return -1;
+    }
     unsigned char state[256];
     unsigned char IV[256];
     memset(IV, 0, sizeof(IV));
@@ -180,9 +184,9 @@ int hash_sponge(int hash, int rate, const unsigned char *input, ULL input_len_bi
         permutation(state, 20);
     }
     // squeezing phase
-    int output_blocks = (output_len_bits + rate*8 - 1) / (rate*8);
+    ULL output_blocks = (output_len_bits + rate*8 - 1) / (rate*8);
     int output_len_bytes = (output_len_bits + 7) / 8;
-    for (int i = 0; i < output_blocks; i++) {
+    for (ULL i = 0; i < output_blocks; i++) {
         if (i != 0) {
             permutation(state, 20);
         }
