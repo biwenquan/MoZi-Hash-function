@@ -12,6 +12,7 @@ other purposes.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #include "CryptHash_AlgorithmInstance.h"
 
 #define ULL unsigned long long
