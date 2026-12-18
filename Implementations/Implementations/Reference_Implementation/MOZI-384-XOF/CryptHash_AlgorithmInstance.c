@@ -185,12 +185,12 @@ int hash_sponge(int hash, int rate, const unsigned char *input, ULL input_len_bi
     }
     // squeezing phase
     ULL output_blocks = (output_len_bits + rate*8 - 1) / (rate*8);
-    int output_len_bytes = (output_len_bits + 7) / 8;
+    ULL output_len_bytes = (output_len_bits + 7) / 8;
     for (ULL i = 0; i < output_blocks; i++) {
         if (i != 0) {
             permutation(state, 20);
         }
-        for (int j = 0; j < rate && i * rate + j < output_len_bytes; j++) {
+        for (ULL j = 0; j < rate && i * rate + j < output_len_bytes; j++) {
             if (i * rate + j == output_len_bytes - 1){
                 int remaining_bits = output_len_bits % 8;
                 if (remaining_bits == 0) remaining_bits = 8;
