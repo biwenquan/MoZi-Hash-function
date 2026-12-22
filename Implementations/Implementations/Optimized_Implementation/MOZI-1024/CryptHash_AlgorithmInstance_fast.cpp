@@ -301,8 +301,8 @@ static inline __m128i high64_mask128() {
     return _mm_set_epi64x(static_cast<long long>(0xffffffffffffffffULL), 0LL);
 }
 
-static inline __m128i domain_sep_last_byte_mask128() {
-    return _mm_set_epi64x(static_cast<long long>(0x8000000000000000ULL), 0LL);
+static inline __m128i last_block_constant128() {
+    return _mm_set_epi64x(1LL, 0LL); // constant 1 in the last 64-bit word (byte 248)
 }
 
 static inline void absorb_block120_regs128(Regs128& x, const unsigned char *block) {
@@ -320,7 +320,7 @@ static inline void fsponge_permute_feedforward_regs128(Regs128& x, unsigned roun
     const __m128i hi_mask = high64_mask128();
 
     if (last_block) {
-        x.x33 = _mm_xor_si128(x.x33, domain_sep_last_byte_mask128());
+        x.x33 = _mm_xor_si128(x.x33, last_block_constant128());
     }
 
     __m128i f31 = _mm_and_si128(x.x31, hi_mask);
@@ -392,10 +392,7 @@ extern "C" int hash_Fsponge(int hash,
                              ULL input_len_bits,
                              int output_len_bits,
                              unsigned char *output) {
-    (void)output_len_bits;
-
-    if (rate != 120 || hash != 128) {
-        std::printf("Invalid rate or hash length\n");
+    if (rate != 120 || hash != 128 || output_len_bits != hash * 8) {
         return -1;
     }
     if (output == nullptr || (input == nullptr && input_len_bits != 0)) {
@@ -403,7 +400,11 @@ extern "C" int hash_Fsponge(int hash,
     }
 
     State2048 state{};
-    state.b[255] = 5; // set IV
+    // I <- IV (domain separation): last 64-bit word of the state, Sect. 2.5, Table 5
+    const unsigned long long iv_word = 0x040318040003c000ULL;
+    for (int i = 0; i < 8; i++) {
+        state.b[248 + i] = static_cast<unsigned char>(iv_word >> (8 * i));
+    }
 
     const ULL rate_bits = 120ULL * 8ULL;
     const ULL full_blocks = input_len_bits / rate_bits;
@@ -424,12 +425,14 @@ extern "C" int hash_Fsponge(int hash,
         std::memcpy(last_block, tail, static_cast<size_t>(rem_full_bytes));
     }
 
+    // padding M || 1 || 0^*: bits are numbered from the least significant bit of each byte
     if (rem_extra_bits > 0) {
-        unsigned char mask = static_cast<unsigned char>(0xFFU << (8 - rem_extra_bits));
-        last_block[rem_full_bytes] = tail[rem_full_bytes] & mask;
-        last_block[rem_full_bytes] |= static_cast<unsigned char>(0x80U >> rem_extra_bits);
+        // the interface stores the last bits of the message in the high-order bits of the
+        // last byte: move them to the low-order bits, then append the bit 1
+        last_block[rem_full_bytes] = static_cast<unsigned char>(
+            (tail[rem_full_bytes] >> (8 - rem_extra_bits)) | (1U << rem_extra_bits));
     } else {
-        last_block[rem_full_bytes] = 0x80;
+        last_block[rem_full_bytes] = 0x01; // for whole bytes, the padding appends the byte 0x01
     }
 
     fast_absorb_fblock120_last_dispatch(state, last_block, 24);

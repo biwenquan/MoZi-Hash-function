@@ -17,6 +17,10 @@ other purposes.
 
 #define ULL unsigned long long
 
+// Initial value of the last 64-bit word of the state, i.e. the upper half of the lane I[3,3]
+// (Sect. 2.5, Table 5); all the other bits of IV are zero
+#define IV_WORD 0x040318040003c000ULL
+
 /// @brief The rotation offsets for ShiftRow
 static const int rhoY[4][4] = {
     {0, 14, 20, 22},
@@ -146,17 +150,19 @@ void permutation(unsigned char *state, int roundNum){
 /// @param[in] input_len_bits The length of message in BITS
 /// @param[in] output_len_bits The length of digest in BITS (should be equal to hash)
 /// @param[out] output The base address of digest
-/// @return 0 for success, 1 for error
+/// @return 0 for success, -1 for error
 int hash_Fsponge(int hash, int rate, const unsigned char *input, ULL input_len_bits, int output_len_bits, unsigned char *output){
-    if (rate != 120 || hash != 128 || input_len_bits > (UINT64_MAX - 8*rate)){
+    if (rate != 120 || hash != 128 || output_len_bits != hash * 8 || input_len_bits > (UINT64_MAX - 8*rate)){
         //printf("Invalid rate or hash length\n");
         return -1;
     }
     unsigned char state[256];
-    unsigned char IV[256];
-    memset(IV, 0, sizeof(IV));
-    IV[255] = 5;
-    memcpy(state, IV, sizeof(IV));
+    // initialization: I <- IV (domain separation); the word is stored in the bytes
+    // 248..255 of the state, least significant byte first
+    memset(state, 0, sizeof(state));
+    for (int i = 0; i < 8; i++) {
+        state[248 + i] = (unsigned char)(IV_WORD >> (8 * i));
+    }
     // padding
     ULL padded_input_len_bits = ((input_len_bits + rate*8) / (rate*8)) * rate*8;
     ULL padded_input_len = padded_input_len_bits / 8;
@@ -167,13 +173,16 @@ int hash_Fsponge(int hash, int rate, const unsigned char *input, ULL input_len_b
     memset(padded_input, 0, padded_input_len);
     ULL full_bytes = input_len_bits / 8;
     int remaining_bits = input_len_bits % 8;
-    memcpy(padded_input, input, full_bytes);
+    if (full_bytes > 0) {
+        memcpy(padded_input, input, full_bytes);
+    }
+    // padding M || 1 || 0^*: bits are numbered from the least significant bit of each byte
     if (remaining_bits > 0) {
-        unsigned char mask = 0xFF << (8 - remaining_bits);
-        padded_input[full_bytes] = input[full_bytes] & mask;
-        padded_input[full_bytes] |= 0x80 >> remaining_bits; // padding with 0x80
+        // the interface stores the last remaining_bits bits of the message in the high-order
+        // bits of the last byte: move them to the low-order bits, then append the bit 1
+        padded_input[full_bytes] = (unsigned char)((input[full_bytes] >> (8 - remaining_bits)) | (1u << remaining_bits));
     } else {
-        padded_input[full_bytes] = 0x80; // padding with 0x80
+        padded_input[full_bytes] = 0x01; // for whole bytes, the padding appends the byte 0x01
     }
     // absorbing phase
     ULL blocks = padded_input_len / rate;
@@ -184,7 +193,7 @@ int hash_Fsponge(int hash, int rate, const unsigned char *input, ULL input_len_b
             state[j] ^= padded_input[i * rate + j];
         }
         if (i == blocks - 1) {
-            state[255] ^= 0x80; // domain separation
+            state[248] ^= 0x01; // last block: xor the constant 1 into the last 64-bit word
         }
         memcpy(forward + rate, state + rate, 256 - rate);
         permutation(state, 24);

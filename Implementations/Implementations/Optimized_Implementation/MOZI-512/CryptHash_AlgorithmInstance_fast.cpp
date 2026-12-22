@@ -343,10 +343,7 @@ extern "C" int hash_sponge(int hash,
                             ULL input_len_bits,
                             int output_len_bits,
                             unsigned char *output) {
-    (void)output_len_bits;
-
-    if (rate != 128 || hash != 64) {
-        std::printf("Invalid rate or hash length\n");
+    if (rate != 128 || hash != 64 || output_len_bits != hash * 8) {
         return -1;
     }
     if (output == nullptr || (input == nullptr && input_len_bits != 0)) {
@@ -354,7 +351,11 @@ extern "C" int hash_sponge(int hash,
     }
 
     State2048 state{};
-    state.b[255] = 3; // set IV
+    // I <- IV (domain separation): last 64-bit word of the state, Sect. 2.5, Table 5
+    const unsigned long long iv_word = 0x0201140200040000ULL;
+    for (int i = 0; i < 8; i++) {
+        state.b[248 + i] = static_cast<unsigned char>(iv_word >> (8 * i));
+    }
 
     const ULL rate_bits = 128ULL * 8ULL;
     const ULL full_blocks = input_len_bits / rate_bits;
@@ -375,12 +376,14 @@ extern "C" int hash_sponge(int hash,
         std::memcpy(last_block, tail, static_cast<size_t>(rem_full_bytes));
     }
 
+    // padding M || 1 || 0^*: bits are numbered from the least significant bit of each byte
     if (rem_extra_bits > 0) {
-        unsigned char mask = static_cast<unsigned char>(0xFFU << (8 - rem_extra_bits));
-        last_block[rem_full_bytes] = tail[rem_full_bytes] & mask;
-        last_block[rem_full_bytes] |= static_cast<unsigned char>(0x80U >> rem_extra_bits);
+        // the interface stores the last bits of the message in the high-order bits of the
+        // last byte: move them to the low-order bits, then append the bit 1
+        last_block[rem_full_bytes] = static_cast<unsigned char>(
+            (tail[rem_full_bytes] >> (8 - rem_extra_bits)) | (1U << rem_extra_bits));
     } else {
-        last_block[rem_full_bytes] = 0x80;
+        last_block[rem_full_bytes] = 0x01; // for whole bytes, the padding appends the byte 0x01
     }
 
     fast_absorb_blocks128_dispatch(state, last_block, 1, 20);
